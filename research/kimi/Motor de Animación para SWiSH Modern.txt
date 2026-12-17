@@ -1,0 +1,231 @@
+Tengo suficiente contexto. Ahora redacto la investigación profunda y la arquitectura propuesta.
+
+---
+
+# Investigación: Motor de Animación para SWiSH Modern
+
+## 1. Arquitectura de un motor de keyframes
+
+Un motor de keyframes profesional (After Effects, Rive, Lottie) se compone de capas desacopladas:
+
+| Capa | Responsabilidad |
+|---|---|
+| **Modelo de datos** | Documento de animación: pistas, keyframes, easing, grupos. Formato serializable (JSON). |
+| **Motor de evaluación** | Dado un tiempo `t`, calcula el valor de cada propiedad interpolando entre keyframes. |
+| **Renderizador** | Aplica los valores calculados al DOM/SVG/Canvas. Debe ser intercambiable. |
+| **Reloj maestro** | Fuente única de tiempo (performance.now(), rAF o reloj externo para scrubbing). |
+| **Sistema de composición** | Agrupa, ordena y sincroniza pistas; maneja anidación y herencia de tiempo. |
+
+El patrón clave es **evaluación pura**: el motor nunca toca el DOM directamente; produce un *frame state* (árbol de valores) que el renderizador aplica. Esto permite:
+- Múltiples renderizadores (DOM, Canvas, WebGL, exportación a video).
+- Testing determinista con tiempos arbitrarios.
+- Exportación a CSS puro (bakeo de keyframes).
+
+**Recomendación**: modelo de datos inspirado en Lottie (jerárquico, por capas) pero con easing de curvas Bézier por propiedad como After Effects, no solo por keyframe global.
+
+---
+
+## 2. Interpolación: lineal, Bézier y easing
+
+**Lineal**: entre dos keyframes `v0` y `v1`, `v(t) = v0 + (v1-v0)·t`. Solo útil para movimiento mecánico o rotación continua.
+
+**Bézier cúbica (cubic-bezier)**: la estándar de la industria. Definida por dos puntos de control `(x1,y1),(x2,y2)`. CSS soporta `cubic-bezier()` nativamente y WAAPI lo acepta como string. Es la base de easing profesional porque permite aceleración y desaceleración con "carácter" (ease-out suave, ease-in elástico, etc.).
+
+**Curvas personalizadas (linear() multi-stop)**: CSS moderno soporta `linear(0, 0.5 25%, 1.1 60%, 1)` que interpola linealmente entre stops, permitiendo overshoot y rebotes sin JavaScript. Esto es revolucionario para exportar easing complejo a CSS puro.
+
+**Física (springs)**: Motion/GSAP usan springs con `stiffness`/`damping`. No se pueden exportar a CSS nativo directamente, pero se pueden *samplear* a `linear()` con ~20-30 stops y obtener una aproximación visualmente idéntica.
+
+**Recomendación**: el motor debe soportar tres tipos de easing por keyframe:
+1. `cubic-bezier(x1,y1,x2,y2)` — estándar, exportable a CSS.
+2. `linear([stops])` — para rebotes/elásticos, exportable a CSS moderno.
+3. `spring(stiffness, damping)` — para interacción en runtime; con opción de "bakear" a linear() para exportación.
+
+---
+
+## 3. Animación de propiedades
+
+| Propiedad | Espacio de interpolación | Notas |
+|---|---|---|
+| **Posición** | `translate(x,y)` | Siempre usar `transform`, nunca `top/left`. |
+| **Escala** | `scale(sx,sy)` o `scale3d` | Interpolación numérica directa. |
+| **Rotación** | Ángulos en radianes/grados | Interpolar por el camino más corto (evitar 359°→1°). |
+| **Opacidad** | 0–1 | Compositor-friendly, siempre barata. |
+| **Color** | RGB, HSL o LCH | **LCH** produce transiciones percibidas como más naturales (misma luminosidad percibida). Para exportar a CSS, LCH ya es soportado en navegadores modernos. |
+
+**Trampa crítica con SVG**: `transform-origin` en SVG por defecto es el origen del viewport `(0,0)`, no el centro del elemento. La solución es `transform-box: fill-box` + `transform-origin: center`, que hace que el origen sea relativo al bounding box del elemento. Esto es esencial para rotar/escalar objetos de Illustrator alrededor de su propio centro.
+
+---
+
+## 4. Animaciones por propiedades independientes
+
+After Effects permite keyframes independientes por propiedad (posición X separada de Y, opacidad separada de escala). Esto es fundamental para motion graphics real.
+
+El modelo debe ser: **cada propiedad tiene su propia pista de keyframes**. Un keyframe nunca anima "todo el objeto", solo una propiedad específica. Esto permite:
+- Easing diferente en X vs Y (movimiento con arco).
+- Retardos escalonados (stagger) sin duplicar objetos.
+- Edición no destructiva.
+
+**Recomendación**: estructura de datos tipo:
+
+```
+Track {
+  targetId: "logo",
+  property: "position.x",
+  keyframes: [
+    { time: 0, value: 0, easing: cubic-bezier(0.2, 0, 0, 1) },
+    { time: 1.2, value: 200, easing: linear }
+  ]
+}
+```
+
+---
+
+## 5. Timeline multipista y sincronización
+
+Una timeline es un árbol de pistas. Cada pista tiene:
+- **Duración** y **offset** (dónde empieza en el padre).
+- **Speed** (multiplicador de velocidad, para time-remapping).
+- **Modo de composición** (normal, additivo, etc. — opcional para fase 2).
+
+La sincronización se resuelve con un **reloj maestro** que avanza una sola variable `t`. Cada pista calcula su tiempo local: `localT = (masterT - offset) * speed`. Esto permite:
+- Scrubbing preciso (arrastrar el playhead).
+- Cámaras lentas/rápidas por pista.
+- Bucles anidados.
+
+**Recomendación**: usar `performance.now()` como reloj maestro en runtime, pero permitir inyección de tiempo externo (para el editor y para scroll-driven animations).
+
+---
+
+## 6. Animaciones anidadas y grupos
+
+Los objetos de Illustrator/SVG importados ya vienen en jerarquías (`<g>` anidados). El motor debe respetar y explotar esto:
+
+- **Grupo padre** transforma a todos los hijos (herencia de transformación).
+- **Composición anidada**: una animación completa puede ser tratada como un solo clip dentro de otra timeline (como pre-composiciones de After Effects).
+- **Espacios de coordenadas**: cada nivel anidado tiene su propio sistema de coordenadas. Las transformaciones se componen multiplicando matrices.
+
+**Recomendación**: modelo de escena en árbol (scene graph). Cada nodo tiene `transform local` y `transform global` (calculada al recorrer el árbol). Las animaciones pueden aplicarse a cualquier nodo.
+
+---
+
+## 7. Máscaras, transiciones y efectos
+
+**Máscaras**: SVG soporta `<mask>` y `clip-path`. Para animación, `clip-path` con formas básicas (círculo, rect, polígono) es performante y animable vía CSS/WAAPI. Máscaras con luminancia son más costosas.
+
+**Transiciones entre escenas**: la View Transitions API (nativa desde 2024 en todos los navegadores) permite transiciones fluidas entre estados de página/DOM. Para un motor de motion graphics, se puede usar internamente para transiciones de "escenas".
+
+**Efectos** (blur, glow, sombras): CSS filters (`filter: blur(10px)`) son animables y razonablemente performantes. Para efectos más avanzados (partículas, distorsión), se requiere Canvas 2D o WebGL.
+
+**Recomendación**: fase 1 — máscaras con clip-path y filtros CSS. Fase 2 — efectos con Canvas/WebGL para casos especiales.
+
+---
+
+## 8. Sistema de presets reutilizables
+
+Los presets son **animaciones parametrizables** almacenadas como JSON. Deben soportar:
+- Variables de entrada (duración, dirección, intensidad).
+- Composición (un preset puede contener otros presets).
+- Overrides parciales (cambiar solo el easing de entrada, mantener el resto).
+
+**Recomendación**: formato de preset declarativo compatible con el modelo de datos del motor. Los presets se resuelven en tiempo de compilación (bakeo a keyframes concretos) o en runtime (si usan springs/ física).
+
+---
+
+## 9. Rendimiento y reproducción en navegador
+
+Reglas de oro verificadas:
+
+1. **Solo `transform` y `opacity` corren en el compositor (GPU)**. Todo lo demás (fill, stroke, width, height, x/y) fuerza layout/paint en el hilo principal.
+2. **WAAPI usa el mismo motor que CSS animations** — mismo rendimiento, pero con control programático (pause, reverse, playbackRate, seek).
+3. **`will-change: transform, opacity`** promueve elementos a capas del compositor, pero abusar consume memoria GPU.
+4. **Reducir complejidad SVG**: menos de ~500 puntos totales en paths animados para 60fps suave.
+5. **`prefers-reduced-motion`**: accesibilidad no negociable; el motor debe tener un modo "reduced" que sustituya animaciones complejas por fades simples.
+6. **Para animaciones masivas** (cientos de objetos), considerar Canvas 2D o WebGL en lugar de DOM.
+
+**Recomendación**: el motor debe tener un **modo de degradación automática**: si detecta más de N elementos animados, agrupa en capas de Canvas o reduce la tasa de muestreo.
+
+---
+
+## 10. Tecnologías recomendadas y licencias
+
+| Tecnología | Licencia | Uso recomendado |
+|---|---|---|
+| **WAAPI (nativo)** | Estándar web, sin dependencia | Base del runtime. Control total, cero bytes extra. |
+| **GSAP 3.15** | "No Charge" (gratis incluso comercial desde abril 2025, propietario) | Referencia de arquitectura; no dependencia directa por riesgo de single-vendor (Webflow). |
+| **Motion (ex-Framer Motion)** | MIT (open source) | Opcional para integración React; el paquete `motion` (JS puro) pesa ~3-22KB. |
+| **Lottie** | MIT (players) | Formato de intercambio e inspiración de modelo de datos. |
+| **Rive** | Runtime MIT, editor cerrado | Referencia para state machines; no apto como base por ser cerrado. |
+| **SVG + CSS** | Estándar | Exportación estática y animaciones simples. |
+| **Canvas 2D / WebGL** | Estándar | Fallback de alto rendimiento. |
+
+**Decisión clave**: construir el motor **sobre WAAPI nativo**, sin dependencias obligatorias. GSAP/Motion son opcionales como adaptadores, no como núcleo. Esto garantiza longevidad, peso mínimo y cero riesgo de licencia.
+
+---
+
+## Arquitectura propuesta: SWiSH Motion Engine
+
+### Principios rectores
+1. **Editor-agnóstico**: el motor es una librería JS pura. El editor (UI) es un consumidor más.
+2. **Exportable**: el mismo documento de animación puede ejecutarse en runtime (WAAPI), exportarse a CSS `@keyframes`, o serializarse a JSON (compatible con Lottie como subset).
+3. **Determinista**: dado un tiempo `t`, el estado es siempre el mismo. Facilita testing, scrubbing y renderizado en servidor.
+
+### Módulos
+
+```
+┌─────────────────────────────────────────┐
+│           SWiSH Motion Engine            │
+├─────────────────────────────────────────┤
+│  1. Core                                 │
+│     - Document (JSON schema)             │
+│     - SceneGraph (árbol de nodos)        │
+│     - PropertyTracks (keyframes)         │
+│     - EasingLib (bezier, linear, spring) │
+│                                          │
+│  2. Runtime                              │
+│     - MasterClock (rAF / performance)    │
+│     - Evaluator (t → frame state)        │
+│     - WAAPIRenderer (DOM/SVG)            │
+│     - CanvasRenderer (fallback)          │
+│     - ReducedMotionAdapter               │
+│                                          │
+│  3. I/O                                  │
+│     - SVGImporter (de Illustrator)       │
+│     - CSSExporter (@keyframes)           │
+│     - JSONExporter (Lottie-compatible)   │
+│     - PresetLib (animaciones reusable)   │
+│                                          │
+│  4. Editor API (para la UI)              │
+│     - TimelineController                 │
+│     - Inspector (edición de keyframes)   │
+│     - Player (play/pause/seek/scrub)     │
+└─────────────────────────────────────────┘
+```
+
+### Flujo de datos
+
+1. **Importación**: SVG de Illustrator → SceneGraph (nodos con IDs estables).
+2. **Autoría** (en el editor): el usuario crea keyframes en tracks de propiedades.
+3. **Serialización**: Documento JSON (portable, versionado).
+4. **Runtime**: MasterClock avanza → Evaluator interpola → Renderer aplica a DOM vía WAAPI.
+5. **Exportación**: el mismo documento se "hornea" a CSS puro (cubic-bezier/linear()) o se empaqueta como JSON para players ligeros.
+
+### Decisiones justificadas
+
+- **WAAPI como backend principal**: mismo rendimiento que CSS, control programático completo, cero dependencias. En 2026 es soportado universalmente.
+- **Easing por propiedad, no por keyframe global**: es lo que diferencia un juguete de una herramienta profesional.
+- **`transform-box: fill-box` por defecto** en todos los nodos SVG: evita el problema del origen de transformación.
+- **CanvasRenderer como fallback**: para >100 objetos animados o efectos avanzados.
+- **JSON como formato nativo**: humano-readable, diff-able, versionable en Git, y convertible a Lottie para ecosistema.
+
+### Riesgos y mitigaciones
+
+| Riesgo | Mitigación |
+|---|---|
+| WAAPI no soporta springs | Samplear a `linear()` stops (aproximación visualmente idéntica). |
+| SVG complejo causa jank | Optimización con SVGO en importación; límite de puntos; Canvas fallback. |
+| Easing CSS limitado | `linear()` multi-stop cubre el 95% de casos; el resto va por WAAPI/JS. |
+| Accesibilidad | `prefers-reduced-motion` detectado en runtime; presets tienen variante "reduced". |
+
+---
+
+¿Quieres que profundice en algún módulo específico (por ejemplo, el esquema JSON del documento de animación, o el algoritmo de evaluación de curvas Bézier), o pasamos a la fase de diseño de la API del editor?
