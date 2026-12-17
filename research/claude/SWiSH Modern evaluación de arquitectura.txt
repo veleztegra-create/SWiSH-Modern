@@ -1,0 +1,182 @@
+SWiSH Modern: evaluación de arquitectura
+
+Dec 16, 2026 · @elmer Velez
+
+Veredicto
+
+No recomiendo la propuesta tal como está. El problema principal no es Python, sino que habría dos motores de render: Qt Graphics View en el editor y el navegador en la exportación. Cada degradado, máscara, curva de easing, fuente o modo de fusión tendría que implementarse dos veces y coincidir. En una herramienta de animación, esa divergencia es un defecto permanente.
+
+Recomendación: modelo, evaluador de animación y renderizador en TypeScript; el mismo runtime dibuja en el editor y en el HTML exportado; aplicación de escritorio con Electron.
+
+| Elemento propuesto | Decisión | Motivo |
+| Python | Cambiar en el núcleo | El runtime exportado será JavaScript de todos modos |
+| PySide6 | Alternativa válida solo como contenedor | Útil si el equipo no puede asumir TypeScript |
+| Qt Graphics View | Rechazar como renderizador | Segundo motor, distinto del navegador |
+| Modelo JSON | Aceptar con cambios | JSON dentro de un contenedor, con esquema y migraciones |
+| Importación SVG | Aceptar | Con un subconjunto definido e informe de pérdidas |
+| Importación AI | Aplazar y limitar | Formato propietario, fidelidad no garantizada |
+| Exportación HTML/CSS/JS | Redefinir | Datos más runtime propio, no animaciones CSS generadas |
+
+Supuestos de esta evaluación: equipo pequeño, Windows como primera plataforma, la web como destino principal y sin necesidad de abrir archivos .swi antiguos.
+
+Contexto de producto
+
+Conviene fijar qué se hereda de SWiSH Max. Su valor era producir animaciones web llamativas con poco esfuerzo: efectos predefinidos (sobre todo de texto), clips anidados, botones y acciones sencillas. After Effects es otra cosa: composición basada en propiedades y fotogramas clave. Propongo un núcleo de fotogramas clave con los efectos de SWiSH como capa paramétrica encima, y dejar fuera expresiones, 3D, partículas y composición por píxel.
+
+SwishZone cerró en 2016. Adobe Animate está en modo de mantenimiento desde febrero de 2026, y Rive ya importa archivos de Animate. Antes de construir, hay que probar Rive y responder qué ofrecerá SWiSH Modern que no ofrezca (por ejemplo: trabajo sin conexión, sencillez, salida web abierta o público hispanohablante). Revisen también si el nombre «SWiSH» puede usarse como marca.
+
+Arquitectura general
+
+┌─────────────── Aplicación de escritorio (Electron) ───────────────┐
+│  UI del editor: paneles, línea de tiempo, inspector, lienzo       │
+│  Herramientas y selección (capa superpuesta al lienzo)            │
+└───────────────┬───────────────────────────────────────────────────┘
+                │ comandos (deshacer / rehacer)
+        ┌───────▼────────┐      ┌──────────────┐
+        │ Modelo (puro)  │◄─────┤ Importadores │
+        └───────┬────────┘      └──────────────┘
+                │ documento + tiempo
+        ┌───────▼────────┐
+        │   Evaluador    │  función determinista
+        └───────┬────────┘
+                │ lista de dibujo
+        ┌───────▼────────┐
+        │ Renderizador   │──► vista previa en el editor
+        └───────┬────────┘
+                └──────────► mismo código dentro del HTML exportado
+
+Reglas de dependencia:
+
+- El modelo no conoce la interfaz, el renderizador ni el sistema de archivos.
+- La interfaz nunca modifica el documento directamente: emite comandos.
+- El evaluador y el renderizador se compilan sin ninguna dependencia del editor ni de Electron.
+- Importadores y exportador son adaptadores en los bordes.
+
+Alternativas tecnológicas
+
+| Opción | Ventajas | Costes | Cuándo elegirla |
+| TypeScript + Electron (recomendada) | Un solo render; Chromium de versión fija; ecosistema de UI amplio | Instalador y memoria grandes; disciplina de seguridad | Opción por defecto |
+| TypeScript + Tauri | Instalador pequeño; permisos más estrictos | Usa el motor web del sistema, que varía entre plataformas; añade Rust | Solo Windows y el tamaño importa |
+| PySide6 + QWebEngineView con runtime web | Mantiene Python y conserva un solo render | Dos lenguajes, puente asíncrono, empaqueta Chromium igualmente | El equipo domina Python y no TypeScript |
+| PySide6 + Qt Graphics View (propuesta) | Arranque rápido; buena selección y transformación | Dos renders divergentes | Prototipo desechable, o si no hubiera exportación web |
+| C++ o Rust + Skia / CanvasKit | Máximo control y fidelidad | Coste muy alto; CanvasKit aumenta el peso de la exportación | Si se necesitan efectos avanzados y vídeo |
+| Basarse en Rive o Lottie | Runtimes ya existentes | El modelo queda limitado por un formato ajeno | Lottie como exportación opcional posterior |
+
+Sobre licencias: Qt for Python se ofrece bajo LGPLv3/GPLv3 o licencia comercial. LGPL permite un producto cerrado si se cumplen sus obligaciones, y hay módulos adicionales que no están bajo LGPL. Debe revisarse módulo por módulo.
+
+Renderizador. Para la primera versión propongo Canvas 2D: control por letra, rendimiento predecible y el mismo trazado en editor y salida. SVG facilita accesibilidad e inspección, pero sufre con muchos nodos animados. WebGL (por ejemplo, PixiJS) rinde más, pero complica trazos, texto y calidad vectorial. Oculten el renderizador tras una interfaz pequeña y decidan con un prototipo. Canvas no da accesibilidad ni texto indexable por sí solo: los botones y el texto importante necesitan elementos HTML equivalentes.
+
+Separación editor, modelo, animación y exportador
+
+Modelo. Describe qué existe: nodos, propiedades, pistas, efectos, recursos y acciones. No guarda selección, zoom ni paneles abiertos.
+
+Editor. Contiene el estado de sesión y las herramientas. Cada cambio es un comando con inversa, agrupable en transacciones: arrastrar un objeto produce una sola entrada de deshacer.
+
+Animación. El evaluador recibe documento y tiempo y devuelve el estado visual, sin modificar nada. El orden debe estar especificado:
+
+1. Valor base de la propiedad.
+2. Fotogramas clave.
+3. Efectos aplicados, en el orden de la pila, indicando si sustituyen, suman o multiplican.
+4. Restricciones y herencia del padre.
+
+Los efectos son generadores no destructivos («escribir a máquina», «rebote», «explosión de letras») con parámetros editables. El usuario puede convertirlos en fotogramas clave cuando quiera. Todo lo aleatorio usa una semilla guardada en el proyecto.
+
+El estado interactivo (clip pausado, botón presionado, variables) pertenece al runtime, no al documento. En la primera versión, usen acciones declarativas (reproducir, detener, ir a escena, abrir enlace) y no permitan JavaScript arbitrario.
+
+Exportador. Funciona como un compilador: valida, resuelve recursos, elimina datos de edición, empaqueta fuentes e imágenes y genera HTML, runtime versionado y datos. Debe poder producir una carpeta o un archivo único, y abrirse desde disco sin servidor. CSS se usa para el contenedor y la adaptación al tamaño; no para la línea de tiempo, porque los keyframes CSS generados no expresan bien anidamiento, control desde acciones ni efectos por letra.
+
+El vídeo y el GIF quedan para después: captura fotograma a fotograma desde el mismo evaluador y codificación con FFmpeg, revisando su licencia.
+
+Formato de proyecto
+
+Un único archivo (por ejemplo .swm) que en realidad es un ZIP:
+
+proyecto.swm
+├── manifest.json        versión de esquema, versión de la app, funciones usadas
+├── document.json        ajustes globales, orden de escenas, símbolos
+├── scenes/<id>.json     nodos, pistas, efectos y acciones
+├── assets/<hash>.<ext>  imágenes, fuentes, audio, originales importados
+└── preview.png
+
+Decisiones que hay que tomar desde el primer día:
+
+- Identificadores estables (UUID o similar). Nunca referenciar por nombre ni por posición.
+- Tabla plana de nodos con parentId y una clave de orden, en lugar de árboles profundamente anidados. Simplifica comandos, diferencias y migraciones.
+- Tiempo en unidades enteras, por ejemplo 120 000 por segundo, y fps como fracción. Permite representar 24, 30, 29,97 y 60 fps sin acumular error.
+- Convenciones escritas: píxeles, eje Y hacia abajo, grados, espacio de color sRGB y orden de transformación (ancla, escala, sesgo, rotación, posición).
+- Versión de esquema y migraciones hacia delante, con proyectos de prueba de cada versión. Si el archivo es más nuevo que la app, avisar y no sobrescribirlo.
+- Guardado atómico y autoguardado de recuperación.
+- Recursos por hash, para evitar duplicados, guardando nombre y procedencia.
+
+El formato del proyecto y el de exportación deben ser distintos. El primero prioriza edición y compatibilidad; el segundo, tamaño y velocidad. Si son el mismo, cada cambio interno rompe el runtime.
+
+Objetos, capas, grupos y escenas
+
+| Concepto | Definición propuesta |
+| Nodo | Forma, trazado, texto, imagen, grupo, instancia, botón o audio |
+| Capa | Un hijo directo de la escena; no es una entidad aparte |
+| Grupo | Organiza y transforma hijos; comparte la línea de tiempo del padre |
+| Símbolo | Definición reutilizable con línea de tiempo propia (el «movie clip») |
+| Instancia | Referencia a un símbolo, con transformación y ajustes propios |
+| Escena | Secuencia con duración y contenido propios |
+| Máscara | Relación explícita entre un nodo máscara y sus destinos |
+
+El orden del árbol determina el orden de dibujo, y las filas de la línea de tiempo se derivan de él. Así no hay dos jerarquías (capas y grupos) que puedan contradecirse.
+
+- Agrupar y desagrupar debe conservar la posición visual. Con escalas no uniformes y rotaciones, desagrupar puede requerir sesgo; por eso el modelo debe admitirlo.
+- Desagrupar un grupo animado exige avisar u hornear la animación en los hijos.
+- Los símbolos no pueden contenerse a sí mismos, ni directa ni indirectamente.
+- Bloqueado y oculto en el editor son distintos de visible en la exportación.
+- Las escenas se reproducen en orden salvo que una acción diga otra cosa. Las transiciones y los elementos persistentes pueden esperar, pero conviene reservarles sitio en el esquema.
+
+Importación
+
+SVG. Admitan un subconjunto: trazados, formas básicas, grupos, transformaciones, degradados, recortes simples y texto. Filtros, estilos CSS complejos, patrones y animaciones SVG deben aparecer en un informe de importación, no desaparecer en silencio. Eliminen scripts y referencias externas.
+
+AI. Los archivos modernos guardados con compatibilidad PDF contienen una representación PDF, además de datos privados de Illustrator. Importar el PDF recupera la apariencia, pero no garantiza capas, texto editable ni efectos. Sin esa opción, el archivo no es legible de forma práctica. Recomiendo pedir SVG en la primera versión y añadir después AI por vía PDF (pdf.js o PDFium como candidatos). PyMuPDF es AGPL o comercial: no lo incorporen en un producto cerrado sin esa licencia.
+
+Riesgos técnicos y decisiones difíciles de revertir
+
+| Decisión | Por qué cuesta revertirla | Recomendación |
+| Motor de render y lenguaje del núcleo | Obliga a reescribir evaluador, lienzo y exportador | Un solo motor, validado con prototipo |
+| Modelo de animación | Cambia todos los proyectos guardados | Fotogramas clave más efectos paramétricos |
+| Grupo frente a símbolo | Afecta tiempo, referencias y acciones | Separarlos desde el inicio |
+| Unidad de tiempo y transformaciones | Migrar altera resultados visibles | Especificarlas por escrito |
+| Semántica del runtime publicado | Los usuarios dependen de cómo se veía | Cada proyecto declara su versión de comportamiento |
+| Scripting | Una API pública es casi permanente | Solo acciones declarativas al principio |
+| Texto | Métricas y maquetación cambian entre motores | Fuentes incrustadas y disposición por glifo compartida |
+
+Otros riesgos:
+
+- Texto es probablemente el área más subestimada: ligaduras, acentos, escrituras complejas y separar letras sin perder el kerning. Las fuentes además tienen restricciones de licencia para incrustarlas.
+- Interfaz de línea de tiempo: miles de fotogramas clave exigen virtualización. Suele costar más que el render.
+- Alcance: «como After Effects» no tiene límite. Escriban una lista explícita de lo que no se hará.
+- Seguridad: un proyecto o SVG ajeno es contenido no confiable. Aislar el proceso de render, sin acceso directo a Node, con política de contenido estricta.
+- Rendimiento móvil: definan un presupuesto de nodos, peso y fps para la exportación.
+
+Plan de validación y primera versión
+
+Antes de fijar la arquitectura, hagan cuatro prototipos desechables:
+
+1. Paridad: la misma escena en el editor y en tres navegadores, comparada por imagen.
+2. Texto animado: 500 glifos con efectos en un móvil modesto.
+3. Anidamiento: un símbolo dentro de otro, con botón que detiene solo uno.
+4. SVG real: unos 20 archivos de Illustrator y otras herramientas.
+
+Si la paridad y el rendimiento son aceptables, la primera versión incluiría: una escena, formas, texto e imágenes, grupos, fotogramas clave con easing, unos 10 efectos, SVG y exportación HTML. Símbolos, botones y varias escenas irían en la segunda, aunque el esquema debe preverlos desde el principio.
+
+Preguntas que pueden cambiar la recomendación
+
+- ¿Qué domina el equipo: Python o TypeScript?
+- ¿Es imprescindible macOS o Linux?
+- ¿Hay que abrir proyectos .swi o exportar vídeo en la primera versión?
+- ¿Es un producto comercial cerrado o de código abierto?
+
+Fuentes consultadas
+
+- Qt for Python: uso comercial y licencias
+- PyMuPDF y su licencia
+- Adobe: estado de Animate
+- Rive: importación desde Animate
+- Estructura de los archivos AI
+- SWiSH Max
