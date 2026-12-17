@@ -1,0 +1,150 @@
+### Visión general de la propuesta: SWiSH Modern
+
+**SWiSH Modern** parte de una premisa clara: rescatar la velocidad, la inmediatez y la mentalidad orientada a efectos y escenas de **SWiSH Max**, pero modernizando la experiencia para un flujo de trabajo actual basado en **gráficos vectoriales (AI y SVG)**, **animación limpia por objeto** y **exportación web moderna** (HTML5/CSS/JS/SVG/Canvas/Lottie-like web bundles), tomando de **After Effects** únicamente lo que aporta precisión real sin arrastrar su densidad operacional.
+
+La clave del diseño UX es separar **lo cotidiano** (colocar piezas, aplicar una entrada/salida, mover un clip en el tiempo, cambiar escala o color) de **lo quirúrgico** (ajustar curvas de velocidad, aislar una subpieza de un SVG o revisar propiedades animadas).
+
+---
+
+### 1. Distribución de paneles
+
+El espacio de trabajo se organiza en **cuatro zonas fijas y acoplables (docking)** pensadas para pantallas panorámicas de escritorio, evitando ventanas flotantes dispersas:
+
+* **Columna izquierda (Estructura y recursos):** Pestañas principales para **Capas / Escenas** y **Biblioteca** (vectores importados, componentes/sprites y presets de movimiento).
+* **Centro superior (Escenario / Stage):** El lienzo interactivo con barra superior contextual (resolución/viewport web, zoom, guías, reglas y selector de escena activa).
+* **Columna derecha (Inspector unificado):** Un único panel contextual sensible a la selección. Muestra propiedades geométricas y estéticas del objeto seleccionado, o ajustes de escena/exportación cuando no hay nada seleccionado.
+* **Franja inferior (Timeline multipista):** Ocupa el ancho útil bajo el escenario y la columna derecha (o se extiende a todo el ancho con modo de enfoque). Combina la lista de capas/pistas a la izquierda con la línea de tiempo a la derecha.
+
+Incluye **tres espacios de trabajo predefinidos** con un clic: *Composición*, *Animación (Timeline amplio)* y *Exportación Web*, para que el usuario no tenga que rearmar paneles manualmente.
+
+---
+
+### 2. Escenario y herramientas de transformación
+
+El escenario representa el área visible de la experiencia web, con un **margen de desbordamiento (bleed/pasteboard)** en tono neutro oscuro donde los objetos pueden entrar o salir sin perderse de vista.
+
+* **Herramienta de selección y transformación unificada:** Al seleccionar un vector o grupo, aparecen manejadores de escala, rotación y **punto de anclaje (anchor point)** arrastrable directamente sobre el lienzo (con imantación a centro, esquinas o bordes).
+* **Edición directa de trayectoria (Motion Path):** Cuando un objeto tiene animación de posición, su recorrido se dibuja sutilmente sobre el escenario con nodos y tiradores Bezier editables en vivo, similar a un flujo visual intuitivo sin obligar a saltar entre modos complejos.
+* **Guías inteligentes y alineación:** Líneas de alineación magnéticas al centro del escenario o respecto a otros objetos, más una barra flotante compacta al seleccionar múltiples elementos para alinear o distribuir al instante.
+
+---
+
+### 3. Gestión de capas y grupos
+
+En SWiSH Modern, la jerarquía debe reflejar tanto el orden visual como la reutilización y la modularidad:
+
+* **Jerarquía clara de Escenas, Grupos y Sprites/Componentes:**
+* **Escenas:** Contenedores principales de flujo o secciones de la experiencia web, navegables desde una tira superior o pestaña.
+* **Grupos:** Agrupaciones rápidas para mover o escalar varios elementos juntos sin complicar su línea de tiempo interna.
+* **Sprites / Sub-líneas de tiempo:** Elementos reutilizables (como un icono animado, botón o insignia) que pueden tener su propia línea de tiempo encapsulada y reproducirse en bucle o dispararse por interacción.
+
+
+* **Controles esenciales en cada fila de capa:** Visibilidad (ojo), bloqueo (candado), color de etiqueta opcional y un indicador discreto que muestra qué propiedades tienen keyframes o efectos activos.
+* **Doble clic para profundizar:** Entrar en un grupo o sprite oscurece ligeramente el resto del escenario y muestra una **barra de migas de pan (breadcrumb)** (`Escena 1 > Hero > Badge`) para volver atrás con un clic.
+
+---
+
+### 4. Panel de propiedades y efectos
+
+Inspirado en la rapidez de SWiSH Max para aplicar efectos y en la claridad de los inspectores modernos:
+
+* **Sección de Transformación y Apariencia:** Posición (X, Y), Escala (con candado de proporción), Rotación, Opacidad, Radio de esquina/borde (cuando aplica) y Relleno/Trazo básicos. Cada propiedad animable tiene un **botón de keyframe** compacto a su lado.
+* **Pila de Efectos (Effect Stack):** A diferencia de capas duplicadas, los efectos (desenfoque, sombra, deslizamiento, pulso, revelación, etc.) se apilan como tarjetas plegables sobre el objeto o pista.
+* Cada tarjeta tiene interruptor de activar/desactivar, duración, dirección y parámetros clave visibles sin menús enterrados.
+* Se permite reordenar efectos arrastrando la tarjeta para cambiar el resultado visual.
+
+
+
+---
+
+### 5. Timeline multipista
+
+El timeline busca el equilibrio entre la lectura rápida de SWiSH Max y el control temporal de After Effects:
+
+* **Regla de tiempo dual:** Permite alternar fácilmente entre **segundos/milisegundos** (muy natural para animaciones web) y **fotogramas (fps)** (útil para precisión cuadro a cuadro).
+* **Barras de duración y recorte visual:** Cada objeto o efecto en la pista se visualiza como un bloque o barra en el tiempo. Arrastrar los extremos ajusta inicio y duración; arrastrar el cuerpo desplaza su aparición en la secuencia.
+* **Despliegue bajo demanda:** Cada pista permanece compacta por defecto. Al expandir una pista, se revelan únicamente las sub-propiedades que tienen animación o están siendo editadas (evitando listas interminables de decenas de parámetros vacíos).
+* **Marcadores y zona de previsualización:** Permite fijar marcadores de tiempo y definir un rango de bucle rápido para revisar solo un fragmento de la escena.
+
+---
+
+### 6. Keyframes y edición visual de animaciones
+
+Aquí está el punto donde SWiSH Modern toma lo mejor de After Effects sin asustar al principiante:
+
+* **Grabación automática inteligente:** Si el usuario activa el modo de grabación o modifica una propiedad con el cronómetro/keyframe activo en un instante distinto, se crea o actualiza el keyframe de forma transparente.
+* **Presets de suavizado (Easing) en un clic:** Al seleccionar uno o varios keyframes, aparece una barra rápida con curvas comunes (*Lineal*, *Suave / Ease*, *Entrada rápida*, *Salida suave*, *Rebote sutil*) para mejorar el movimiento al instante.
+* **Editor de curvas simplificado:** Un botón alterna el timeline (o una vista acoplada) a un **editor de curvas limpio**, enfocado en **Velocidad / Suavizado** y **Valor** sobre las propiedades seleccionadas, con tiradores fáciles de manipular sin necesidad de configurar múltiples modos técnicos crípticos.
+
+---
+
+### 7. Biblioteca de recursos y efectos
+
+La biblioteca actúa como el banco de piezas reutilizables del proyecto:
+
+* **Pestaña de Recursos:** Muestra archivos AI/SVG importados, imágenes auxiliares, fuentes/estilos y componentes/sprites creados en el archivo. Arrastrar un recurso al escenario crea una instancia lista para animar.
+* **Pestaña de Efectos y Presets:** Organizada por intención más que por jerga técnica: *Entradas*, *Salidas*, *Énfasis / Bucle*, *Desplazamiento y Máscaras*, *Filtros y Estilo*.
+* **Vista previa en miniatura:** Al pasar el cursor o seleccionar un preset de efecto, muestra una pequeña demostración animada antes de aplicarlo, ahorrando prueba y error.
+
+---
+
+### 8. Flujo de importación desde Illustrator
+
+Importar desde Adobe Illustrator (`.ai` / `.svg`) suele ser el primer punto de fricción cuando se quiere animar piezas por separado:
+
+* **Diálogo de importación con intención:** Al importar un archivo, pregunta cómo tratar su estructura:
+* *Mantener capas y subcapas como objetos independientes* (ideal para animar cada pieza por separado).
+* *Combinar por capa superior* o *Aplanar en una sola ilustración*.
+
+
+* **Limpieza y normalización automática:** Opción para conservar trazados vectoriales nítidos, convertir trazos a formas cuando convenga, limpiar grupos vacíos y **centrar el punto de anclaje** de cada pieza (o mantener su origen original del documento).
+* **Re-sincronización no destructiva ("Actualizar desde archivo"):** Si el diseñador corrige un vector en Illustrator, puede actualizar el recurso manteniendo las animaciones, keyframes y posiciones ya ajustadas en SWiSH Modern, alertando solo si alguna capa renombrada o eliminada requiere revisión.
+
+---
+
+### 9. Ergonomía y facilidad de aprendizaje
+
+* **Curva de entrada gradual:** Un usuario nuevo puede abrir un archivo AI/SVG, arrastrar un efecto de entrada en el timeline y exportar una animación web en minutos, sin tocar curvas ni expresiones.
+* **Terminología humana y consistente:** Evitar siglas oscuras cuando una palabra clara funciona mejor; usar tooltips breves con ejemplos de qué cambia en pantalla.
+* **Atajos esenciales coherentes:** Espacio para reproducir/pausar, atajos intuitivos para zoom, deshacer/rehacer y navegación entre keyframes, visibles en los menús y tooltips.
+* **Exportación web guiada:** Un asistente de exportación claro donde se elige el formato/objetivo web, el comportamiento de bucle o disparador, y se ofrece una **vista previa en vivo** antes de generar los archivos finales.
+
+---
+
+### Propuesta de interfaz (esquema visual conceptual)
+
+```text
++---------------------------------------------------------------------------------+
+| [SWiSH Modern]  Archivo  Edición  Escena  Exportar   | [Escena 1 v]  100%  [>] |
++------------------+------------------------------------------+-----------------+
+| Capas | Bibliot. |              ESCENARIO (Stage)           |   Propiedades   |
+|                  |                                          |                 |
+| [v] Escena 1     |          +------------------------+      | X: 240   Y: 180 |
+|   |-- Texto_Hero |          |      [Objeto]  o--(●)  |      | W: 320   H: 90  |
+|   |-- Icono_SVG  |          |         \  (ancla)     |      | Rotación:  0°   |
+|   |-- Fondo_Grad |          |          \---> (tray.) |      | Opacidad: 100%  |
+|                  |          +------------------------+      |                 |
+| [+ Capa] [+Spr]  |                                          | --- Efectos --- |
+|                  |                                          | [x] Fade In     |
+|                  |                                          |     0.4s  Ease  |
++------------------+------------------------------------------+-----------------+
+| Timeline:  |< | [>] | [||] | Loop | 00:00.0 ----|---- 00:03.0 | [Curvas]     |
++---------------------------------------------------------------------------------+
+| Texto_Hero       | [====Fade In====]=========================|                 |
+| Icono_SVG        |            [=======Slide Up========]====|                 |
+| Fondo_Grad       | [=======================================]|                 |
++---------------------------------------------------------------------------------+
+
+```
+
+---
+
+### Cómo evitar que el programa resulte demasiado complejo
+
+El mayor riesgo al mezclar la inmediatez de SWiSH Max con herramientas tipo After Effects es acumular paneles, submenús y controles avanzados que saturan la pantalla:
+
+1. **Revelación progresiva (Progressive Disclosure):** Ocultar las opciones avanzadas detrás de secciones plegables o pestañas secundarias. El 80 % del uso diario ocurre en transformación básica, duración, efectos rápidos y barras de tiempo.
+2. **Una sola forma obvia de hacer las tareas comunes:** No ofrecer cinco caminos distintos para mover un objeto o añadir un suavizado; estandarizar un flujo directo en el lienzo/timeline y dejar las variantes especializadas para usuarios avanzados.
+3. **Separar "efecto rápido" de "animación manual":** Si alguien aplica un efecto preconfigurado, que funcione como un bloque editable claro; si quiere animar a mano con keyframes y curvas, que tenga acceso limpio sin mezclar ambos conceptos en un galimatías de capas extra.
+4. **Valores por defecto sensatos:** Duraciones realistas para web, suavizados naturales por defecto y exportación web lista para probar con un clic, reduciendo la necesidad de configurar parámetros técnicos antes de ver el primer resultado.
+5. **Inspector contextual limpio:** Mostrar solo los controles relevantes para lo que está seleccionado, evitando paneles gigantes llenos de campos inactivos.
