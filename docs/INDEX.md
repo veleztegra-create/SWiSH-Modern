@@ -8,6 +8,7 @@
 
 ## Arquitectura
 - [Investigación y arquitectura](architecture/ARCHITECTURE.md)
+- [Revisión arquitectónica consolidada](architecture/ARCHITECTURE_REVIEW.md)
 - [Formato de proyecto](architecture/PROJECT_FORMAT.md)
 - [Motor de animación y exportación](architecture/ANIMATION_AND_EXPORT.md)
 
