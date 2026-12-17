@@ -1,0 +1,235 @@
+# Auditoría técnica independiente: SWiSH Modern
+
+**Veredicto preliminar: la propuesta es viable como prototipo, pero no como producto comercial sin resolver al menos tres riesgos estructurales.** La combinación Python + PySide6 + Qt Graphics View + JSON + SVG + JavaScript es coherente para un editor vectorial de escritorio, pero el proyecto subestima la dificultad de la importación fiel de formatos propietarios, la brecha de renderizado entre editor y navegador, y las implicaciones comerciales de la licencia LGPL de Qt. A continuación se detallan las debilidades encontradas.
+
+---
+
+## 1. Limitaciones reales de PySide6 y Qt Graphics View
+
+### 1.1 Graphics View está en modo de mantenimiento, no de evolución
+
+El framework Graphics View de Qt no está recibiendo nuevas funcionalidades; solo se mantiene operativo . Qt Quick es la apuesta activa de Qt para gráficos acelerados por GPU. Esto significa que SWiSH Modern construiría su núcleo de edición sobre una tecnología que Qt considera legado funcional, no estratégica.
+
+**Consecuencia práctica:** cualquier necesidad futura de renderizado GPU-accelerated para timelines complejos o previsualización de alta fidelidad tendrá que resolverse fuera de Graphics View, probablemente migrando a Qt Quick o a un motor externo.
+
+### 1.2 Renderizado por CPU, no por GPU
+
+Graphics View utiliza QPainter (raster engine) para antialiasing de curvas Bézier y primitivas vectoriales, lo que consume CPU . Para un editor con timelines multipista y previsualización en tiempo real, esto impone un techo de rendimiento que depende del número de núcleos del CPU del usuario, no de la GPU.
+
+### 1.3 Problemas de escalado DPI en múltiples monitores
+
+Existen reportes de fallos de renderizado en PySide6 cuando una ventana se arrastra entre monitores con escalado diferente (específicamente 150%), donde solo una cuarta parte del contenido se dibuja correctamente hasta que la ventana pierde y recupera el foco . Para una aplicación de diseño visual que probablemente se use en configuraciones de doble monitor, esto es un defecto de usabilidad crítico.
+
+### 1.4 Gestión de elementos masivos: promesa vs. realidad
+
+La documentación de Qt afirma que Graphics View puede visualizar "millones de elementos" en tiempo real mediante un árbol BSP . Sin embargo, esa cifra aplica a elementos simples y estáticos. Un timeline multipista con clips, keyframes, curvas de interpolación y previsualizaciones en miniatura genera una carga de gestión de eventos y actualizaciones de estado que excede ampliamente el escenario de "millones de puntos".
+
+---
+
+## 2. Alternativas de arquitectura
+
+### 2.1 Qt Quick / QML como núcleo de renderizado
+
+Qt Quick está diseñado para renderizado GPU-accelerated mediante Scene Graph. Aunque carece de primitivas vectoriales completas (Bézier, elipses) en su API estándar , existen proyectos experimentales (Qt.labs.shapes) que exploran esta dirección. Una arquitectura híbrida —Qt Quick para previsualización y timeline, Graphics View para edición vectorial precisa— es técnicamente posible pero añade complejidad de sincronización.
+
+### 2.2 Motor de renderizado externo (Skia, Cairo, Blend2D)
+
+PySide6 puede integrarse con motores de renderizado externos mediante QImage o texturas. Skia (el motor de Chrome) ofrece renderizado vectorial GPU-accelerated con alta fidelidad. Esto desacopla el renderizado del editor de la capa de presentación Qt, pero introduce una dependencia binaria pesada y una capa de integración que el equipo debe mantener.
+
+### 2.3 Arquitectura de documento desacoplada del editor
+
+La decisión más importante no es qué widget usar, sino separar el modelo de documento (JSON) del motor de renderizado. Si el documento se representa como un grafo de escena puro (nodos, transformaciones, propiedades) y el renderizado es un consumidor de ese grafo, entonces se puede cambiar el backend (Graphics View → Qt Quick → Skia → navegador) sin reescribir la lógica de edición. **Esta separación es la única defensa estructural contra el riesgo de reconstrucción.**
+
+---
+
+## 3. Problemas de importación AI, PDF y SVG
+
+### 3.1 AI: formato propietario, sin parser nativo en Python
+
+No existe una biblioteca Python de código abierto que parsee archivos `.ai` de Illustrator con fidelidad. Las opciones son:
+
+- **Aspose.PSD** (comercial): convierte AI a PDF preservando vectores y capas, pero es una dependencia de pago con limitaciones en versión de evaluación .
+- **vec_io**: afirma leer PDF e Illustrator `.ai` "into documents", pero su enfoque es de conversión, no de edición estructural .
+- **Control de Illustrator vía COM/osascript**: requiere que Illustrator esté instalado en la máquina del usuario, lo cual es inviable para un producto distribuible .
+
+**Riesgo:** la importación de AI será inevitablemente lossy o requerirá una dependencia comercial costosa. Si el público objetivo son diseñadores que trabajan en Illustrator, esta es una debilidad comercial grave.
+
+### 3.2 PDF: importación vectorial posible, pero con pérdida de semántica
+
+PDF es un formato de presentación, no de edición. Un PDF contiene instrucciones de dibujo (paths, fills, strokes) pero no conserva la estructura lógica de un documento de diseño: capas, grupos, símbolos, estilos reutilizables, jerarquía de objetos. Importar un PDF a un editor vectorial produce una colección plana de paths, no un documento editable de forma natural.
+
+### 3.3 SVG: el formato más viable, pero con trampas
+
+SVG es el único formato de importación realista para un editor vectorial open-source. Sin embargo:
+
+- **SVG Tiny** (subconjunto de SVG para dispositivos móviles) no soporta gradientes, transparencia, clipping, máscaras, símbolos, patrones, texto subrayado/tachado, texto vertical ni filtros SVG . Si el exportador de SVG de SWiSH Modern genera características fuera de SVG Tiny, la compatibilidad con visores no-Adobe se degrada.
+- **Diferencias de renderizado de texto:** Adobe advierte que al exportar SVG, el texto puede verse diferente en visores SVG respecto a Illustrator, especialmente con texto desbordado . Esto anticipa el problema de la sección 6.
+
+---
+
+## 4. Posibles pérdidas de información vectorial
+
+| Formato | Información que se pierde típicamente |
+|---|---|
+| AI → SWiSH | Capas y jerarquía de grupos, símbolos reutilizables, estilos de carácter/objeto, efectos de apariencia, mallas de degradado, pinceles artísticos, trazados de recorte complejos |
+| PDF → SWiSH | Capas, grupos lógicos, estilos compartidos, texto como objeto editable (a menudo se convierte a paths), imágenes vectoriales embebidas |
+| SVG → SWiSH | Depende del subconjunto: si el SVG usa `<use>`, `<symbol>`, filtros, máscaras o CSS externo, la importación puede requerir resolución previa. Los filtros SVG son particularmente problemáticos: en PDF se convierten en píxeles, no en vectores  |
+
+**El riesgo más grave:** si SWiSH Modern promete "importar AI con fidelidad", está prometiendo algo que ni siquiera Adobe garantiza entre versiones de Illustrator. La estrategia realista es definir un subconjunto soportado (paths, fills, strokes, texto básico, imágenes) y documentar explícitamente qué se pierde.
+
+---
+
+## 5. Rendimiento de timelines multipista
+
+### 5.1 El cuello de botella no es el número de pistas, sino la actualización
+
+Un timeline multipista en Graphics View implica:
+
+- Un `QGraphicsItem` por clip visible
+- Actualizaciones de posición en cada frame de reproducción
+- Repintado de la región del viewport afectada
+- Gestión de eventos de ratón para arrastre, selección, trimming
+
+Con 20 pistas y 50 clips visibles, son 1,000 items potencialmente actualizándose a 30-60 fps. Graphics View puede manejar esto en escenas estáticas, pero la combinación de movimiento continuo + repintado + eventos de interacción es donde el rendimiento se degrada.
+
+### 5.2 No hay solución GPU-native en Graphics View
+
+La única forma de acelerar Graphics View es usar `QOpenGLWidget` como viewport , pero esto no acelera el renderizado de los items en sí, solo la composición final. Los items siguen renderizándose en CPU.
+
+### 5.3 Alternativa concreta
+
+Separar el timeline en dos capas:
+
+- **Capa de datos:** modelo de pistas, clips, keyframes (sin widgets)
+- **Capa de visualización:** si el rendimiento de Graphics View es insuficiente, usar un widget custom con QPainter directo sobre un QImage, o migrar la visualización del timeline a Qt Quick
+
+---
+
+## 6. Diferencias entre previsualización del editor y navegador
+
+Este es, potencialmente, **el riesgo más subestimado del proyecto**.
+
+### 6.1 El editor renderiza con QPainter; el navegador renderiza con el motor del navegador
+
+QPainter y los motores de renderizado de navegadores (Blink, Gecko, WebKit) implementan SVG y CSS de forma diferente. Las diferencias incluyen:
+
+- **Antialiasing:** QPainter usa su propio algoritmo; los navegadores usan sus propios algoritmos. Las curvas Bézier pueden verse ligeramente diferentes.
+- **Composición de capas:** los navegadores aplican reglas de composición CSS (blend modes, opacity, filters) que QPainter no replica exactamente.
+- **Renderizado de texto:** las fuentes se rasterizan de forma diferente; el hinting y el kerning pueden variar.
+- **Filtros SVG:** si SWiSH Modern exporta filtros SVG (`<feGaussianBlur>`, `<feDropShadow>`), el navegador los renderiza en GPU o CPU según el motor, con resultados que pueden diferir de la previsualización en QPainter.
+
+### 6.2 El problema de la "doble fuente de verdad"
+
+Si el editor previsualiza con QPainter y exporta SVG/JS para el navegador, el equipo mantiene **dos implementaciones de renderizado** que deben coincidir visualmente. Cualquier discrepancia se convierte en un bug de confianza del usuario: "en el editor se ve bien, pero al exportar se ve mal".
+
+### 6.3 Mitigación posible, no eliminación
+
+- **Exportar solo un subconjunto conservador:** limitar la exportación a características SVG que QPainter y los navegadores renderizan de forma casi idéntica (paths, fills, strokes, transformaciones afines, texto con fuentes web estándar).
+- **Previsualización basada en navegador embebido:** usar QWebEngineView para la previsualización, de modo que el editor muestre exactamente lo que el navegador producirá. Esto elimina la discrepancia, pero introduce una dependencia pesada (Chromium) y problemas de rendimiento en la previsualización.
+
+---
+
+## 7. Dependencias, licencias y riesgos comerciales
+
+### 7.1 PySide6 es LGPLv3, no MIT ni Apache
+
+PySide6 se distribuye bajo `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only` . Para un producto comercial de escritorio:
+
+- **Si SWiSH Modern se distribuye como binario propietario:** debe cumplir LGPLv3, lo que implica permitir al usuario reemplazar las bibliotecas Qt/PySide6, proporcionar el código fuente de las modificaciones a Qt (si las hay), y no impedir la ingeniería inversa con fines de depuración.
+- **Si se distribuye como código abierto:** debe ser GPLv3 compatible, lo que obliga a liberar todo el código bajo GPLv3.
+
+**Riesgo comercial:** muchas empresas evitan LGPLv3 por la complejidad de cumplimiento. Si el modelo de negocio es venta de licencias propietarias, la licencia de PySide6 es un obstáculo legal que requiere asesoría especializada.
+
+### 7.2 Dependencias de importación con licencias incompatibles
+
+- **Aspose.PSD:** comercial, de pago, con limitaciones en evaluación .
+- **vec_io:** licencia no especificada en los resultados; requiere verificación.
+- **Ghostscript** (mencionado como posible solución para PDF): licencia AGPL, incompatible con productos propietarios sin licencia comercial.
+
+### 7.3 JavaScript como lenguaje de exportación
+
+Si SWiSH Modern exporta JavaScript para interactividad en el navegador, el código generado es propiedad del usuario, pero el runtime de JavaScript embebido (si se incluye uno) puede tener licencias propias. Además, la interoperabilidad entre el modelo JSON exportado y el JavaScript generado debe mantenerse, creando una dependencia de formato que dificulta la evolución.
+
+---
+
+## 8. Problemas de escalabilidad
+
+### 8.1 Escalabilidad del modelo de documento
+
+Un documento de Motion Graphics puede contener:
+
+- Cientos de capas
+- Miles de keyframes
+- Decenas de miles de nodos vectoriales
+- Referencias a assets externos (imágenes, fuentes, video)
+
+Almacenar todo esto en JSON y cargarlo en memoria en Python tiene un costo. La serialización/deserialización de JSON en Python es lenta para estructuras grandes. Si el documento crece a decenas de megabytes, la apertura y guardado se convierten en operaciones perceptiblemente lentas.
+
+### 8.2 Escalabilidad del editor
+
+Graphics View con miles de items y actualizaciones frecuentes degrada la interactividad. La solución típica (virtualización de items, solo crear los visibles) añade complejidad y bugs de sincronización.
+
+### 8.3 Escalabilidad del equipo
+
+Un proyecto que combina:
+
+- Editor vectorial (UI compleja)
+- Timeline multipista (UI muy compleja)
+- Importación de formatos propietarios (I+D)
+- Exportación web con JavaScript (otra disciplina)
+- Renderizado fiel en dos entornos
+
+requiere un equipo con experiencia en: Qt/PySide6, gráficos vectoriales, edición de video/timeline, parsers de formatos, desarrollo web. **La escasez de perfiles que cubran todas estas áreas es un riesgo de ejecución grave.**
+
+---
+
+## 9. Decisiones que podrían obligarnos a reconstruir el proyecto
+
+| Decisión | Por qué podría forzar reconstrucción |
+|---|---|
+| **Usar Graphics View como único motor de renderizado** | Si el rendimiento del timeline o la fidelidad de previsualización no cumplen, migrar a Qt Quick o Skia implica reescribir toda la capa de visualización |
+| **Acoplar el modelo de documento a las clases de Qt** | Si los items de Graphics View son el modelo de datos (no solo la vista), cambiar de motor requiere reescribir la lógica de edición |
+| **Prometer importación fiel de AI** | Si la importación lossy se descubre como insuficiente, el rediseño del pipeline de importación puede afectar todo el modelo de documento |
+| **Exportar SVG con características que QPainter no replica** | La discrepancia editor/navegador se convierte en deuda técnica permanente; la solución (previsualización con navegador embebido) es una rearquitectura |
+| **Elegir LGPLv3 sin evaluar modelo comercial** | Si el producto necesita licencia propietaria, el cambio de licencia de Qt (a comercial) es una decisión de negocio que afecta toda la distribución |
+| **Usar JSON como único formato de documento** | Si el rendimiento de carga/guardado se vuelve crítico, migrar a un formato binario o base de datos embebida requiere reescribir la capa de persistencia |
+
+---
+
+## Riesgos más graves (ordenados por impacto)
+
+1. **Brecha de renderizado editor/navegador:** dos motores de renderizado independientes producirán discrepancias visuales. Sin una estrategia de previsualización unificada, la confianza del usuario se erosiona.
+2. **Importación AI inviable sin dependencia comercial:** no hay parser open-source fiable de `.ai`. Aspose es de pago; controlar Illustrator vía COM requiere instalación local.
+3. **Licencia LGPLv3 de PySide6:** incompatible con distribución propietaria sin cumplimiento complejo. Requiere decisión legal temprana.
+4. **Rendimiento de Graphics View para timeline multipista:** CPU-bound, sin aceleración GPU nativa, con techo de escalabilidad.
+5. **Acoplamiento modelo-vista:** si el documento JSON se materializa en items de Graphics View, el cambio de motor de renderizado es una reconstrucción.
+
+---
+
+## Alternativas concretas
+
+### Alternativa A: Arquitectura de documento desacoplada + motor de renderizado intercambiable
+
+- **Modelo de documento:** grafo de escena puro en JSON (nodos, propiedades, transformaciones, referencias a assets). Sin dependencia de Qt.
+- **Motor de renderizado inicial:** Graphics View como consumidor del grafo, solo para edición.
+- **Previsualización:** QWebEngineView embebido que renderiza el SVG/JS exportado. Elimina la brecha editor/navegador a costa de una dependencia pesada.
+- **Exportación:** generador de SVG/JS desde el grafo de documento, con subconjunto conservador de características.
+
+### Alternativa B: Núcleo en C++/Rust con bindings Python
+
+- **Motor de renderizado:** Skia o Blend2D (GPU-accelerated, alta fidelidad).
+- **UI:** PySide6 para el shell de la aplicación, pero el viewport de edición es un widget custom que usa el motor externo.
+- **Timeline:** modelo de datos en Python, visualización con QPainter directo sobre QImage (sin Graphics View).
+- **Importación:** pipeline propio para SVG (open-source), PDF (vía vec_io o similar), AI (documentar como "no soportado" o requerir conversión previa a SVG/PDF).
+
+### Alternativa C: Reducir el alcance a SVG nativo
+
+- **Aceptar que SWiSH Modern es un editor SVG, no un importador universal.**
+- **Importación:** solo SVG (con subconjunto documentado). AI y PDF se convierten a SVG externamente (Illustrator, Inkscape) antes de importar.
+- **Exportación:** SVG + JavaScript para interactividad, con previsualización en navegador embebido.
+- **Ventaja:** elimina la dependencia de Aspose, reduce la complejidad de importación, alinea editor y navegador.
+- **Desventaja:** el público objetivo debe aceptar el flujo de conversión previa.
+
+---
+
+**Conclusión:** SWiSH Modern no debería comprometerse con la importación fiel de AI ni con la paridad de renderizado editor/navegador sin antes validar ambas con prototipos técnicos. La decisión más urgente es la licencia de PySide6 (LGPLv3 vs. comercial) y la separación del modelo de documento del motor de renderizado. Sin esas dos decisiones, el proyecto corre el riesgo de construir sobre cimientos que habrá que demoler.
