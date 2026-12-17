@@ -9,6 +9,7 @@
 ## Arquitectura
 - [Investigación y arquitectura](architecture/ARCHITECTURE.md)
 - [Revisión arquitectónica consolidada](architecture/ARCHITECTURE_REVIEW.md)
+- [Modelo semántico del documento v0.1](architecture/DOCUMENT_MODEL.md)
 - [Formato de proyecto](architecture/PROJECT_FORMAT.md)
 - [Motor de animación y exportación](architecture/ANIMATION_AND_EXPORT.md)
 
